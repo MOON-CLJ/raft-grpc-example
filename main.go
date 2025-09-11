@@ -30,6 +30,8 @@ var (
 
 	enableMultiGroup = flag.Bool("multi_group", false, "Enable multi-group Raft support")
 	groupIds         = flag.String("group_ids", "", "Comma-separated list of group IDs to create")
+	adminPortBase    = flag.Int("admin_port_base", 0, "Base port for raftadmin (0 to disable separate admin ports)")
+	nodeIndex        = flag.Int("node_index", 0, "Node index for admin port calculation")
 )
 
 func main() {
@@ -61,22 +63,28 @@ func main() {
 			groups = []string{"default"}
 		}
 
-		for _, groupID := range groups {
-			_, err := groupManager.CreateGroup(ctx, groupID, *raftId, *myAddr, *raftBootstrap)
+		for groupIndex, groupID := range groups {
+			_, err := groupManager.CreateGroup(ctx, groupID, *raftId, *myAddr, *raftBootstrap, groupIndex)
 			if err != nil {
 				log.Fatalf("failed to create Raft group %s: %v", groupID, err)
 			}
 		}
 
-		pb.RegisterExampleServer(s, &rpcInterface{
-			groupMgr: groupManager,
-		})
+		// Don't register business service on main server in new architecture
+		// Each group will have its own business+transport server
 
 		groupManager.RegisterWithGRPC(s)
+		groupManager.StartGroupServers()
 
-		for _, groupID := range groups {
-			group, _ := groupManager.GetGroup(groupID)
-			raftadmin.Register(s, group.Raft)
+		// Start separate admin servers for each group if admin_port_base is specified
+		if *adminPortBase > 0 {
+			startAdminServers(groups, *nodeIndex, groupManager)
+		} else {
+			// Fallback: register all groups on main server (original behavior)
+			for _, groupID := range groups {
+				group, _ := groupManager.GetGroup(groupID)
+				raftadmin.Register(s, group.Raft)
+			}
 		}
 	} else {
 		wt := &wordTracker{}
@@ -98,6 +106,41 @@ func main() {
 	reflection.Register(s)
 	if err := s.Serve(sock); err != nil {
 		log.Fatalf("failed to serve: %v", err)
+	}
+}
+
+// startAdminServers starts separate admin servers for each group
+func startAdminServers(groups []string, nodeIndex int, gm *GroupManager) {
+	groupCount := len(groups)
+	for groupIndex, groupID := range groups {
+		adminPort := *adminPortBase + (nodeIndex * groupCount) + groupIndex
+		go startAdminServer(groupID, adminPort, gm)
+	}
+}
+
+// startAdminServer starts a raftadmin server for a specific group
+func startAdminServer(groupID string, port int, gm *GroupManager) {
+	adminSock, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		log.Fatalf("failed to listen on admin port %d for group %s: %v", port, groupID, err)
+	}
+
+	adminServer := grpc.NewServer()
+	group, err := gm.GetGroup(groupID)
+	if err != nil {
+		log.Fatalf("failed to get group %s: %v", groupID, err)
+	}
+
+	raftadmin.Register(adminServer, group.Raft)
+	reflection.Register(adminServer)
+
+	// Register health check for this specific group on its admin server
+	serviceName := fmt.Sprintf("Example-%s", groupID)
+	leaderhealth.Setup(group.Raft, adminServer, []string{serviceName})
+
+	log.Printf("Starting admin server for group %s on port %d", groupID, port)
+	if err := adminServer.Serve(adminSock); err != nil {
+		log.Fatalf("failed to serve admin for group %s: %v", groupID, err)
 	}
 }
 

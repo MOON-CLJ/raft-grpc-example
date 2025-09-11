@@ -86,21 +86,27 @@ func (s *snapshot) Release() {
 
 type rpcInterface struct {
 	pb.UnimplementedExampleServer
-	wordTracker *wordTracker
-	raft        *raft.Raft
-	groupMgr    *GroupManager
+	wordTracker   *wordTracker
+	raft          *raft.Raft
+	groupMgr      *GroupManager
+	groupInstance *GroupInstance // For single-group servers
 }
 
 func (r rpcInterface) AddWord(ctx context.Context, req *pb.AddWordRequest) (*pb.AddWordResponse, error) {
 	var instance *GroupInstance
 	var err error
 
-	if req.GetGroupId() != "" {
+	if r.groupInstance != nil {
+		// Single-group server mode: use the bound group instance
+		instance = r.groupInstance
+	} else if req.GetGroupId() != "" {
+		// Multi-group manager mode: route by group_id
 		instance, err = r.groupMgr.GetGroup(req.GetGroupId())
 		if err != nil {
 			return nil, status.Errorf(codes.NotFound, "group not found: %v", err)
 		}
 	} else if r.raft != nil {
+		// Legacy single-group mode
 		f := r.raft.Apply([]byte(req.GetWord()), time.Second)
 		if err := f.Error(); err != nil {
 			return nil, rafterrors.MarkRetriable(err)
@@ -109,7 +115,7 @@ func (r rpcInterface) AddWord(ctx context.Context, req *pb.AddWordRequest) (*pb.
 			CommitIndex: f.Index(),
 		}, nil
 	} else {
-		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+		return nil, status.Error(codes.InvalidArgument, "no valid group or raft instance")
 	}
 
 	f := instance.Raft.Apply([]byte(req.GetWord()), time.Second)
@@ -125,12 +131,17 @@ func (r rpcInterface) GetWords(ctx context.Context, req *pb.GetWordsRequest) (*p
 	var instance *GroupInstance
 	var err error
 
-	if req.GetGroupId() != "" {
+	if r.groupInstance != nil {
+		// Single-group server mode: use the bound group instance
+		instance = r.groupInstance
+	} else if req.GetGroupId() != "" {
+		// Multi-group manager mode: route by group_id
 		instance, err = r.groupMgr.GetGroup(req.GetGroupId())
 		if err != nil {
 			return nil, status.Errorf(codes.NotFound, "group not found: %v", err)
 		}
 	} else if r.wordTracker != nil && r.raft != nil {
+		// Legacy single-group mode
 		r.wordTracker.mtx.RLock()
 		defer r.wordTracker.mtx.RUnlock()
 		return &pb.GetWordsResponse{
@@ -138,7 +149,7 @@ func (r rpcInterface) GetWords(ctx context.Context, req *pb.GetWordsRequest) (*p
 			ReadAtIndex: r.raft.AppliedIndex(),
 		}, nil
 	} else {
-		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+		return nil, status.Error(codes.InvalidArgument, "no valid group or raft instance")
 	}
 
 	instance.WordTracker.mtx.RLock()
