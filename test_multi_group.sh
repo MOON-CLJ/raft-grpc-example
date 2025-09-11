@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Multi-Group Raft Test Script
-# This script demonstrates the multi-group functionality
+# This script demonstrates the multi-group functionality with integrated admin services
 
 set -e
 
@@ -23,8 +23,7 @@ echo "Starting nodeA..."
 ./raft-grpc-example --multi_group --raft_bootstrap \
   --raft_id=nodeA --address=localhost:50051 \
   --raft_data_dir=/tmp/my-raft-cluster \
-  --group_ids=group1,group2 \
-  --admin_port_base=60051 --node_index=0 &
+  --group_ids=group1,group2 &
 NODEA_PID=$!
 
 # Start nodeB
@@ -32,8 +31,7 @@ echo "Starting nodeB..."
 ./raft-grpc-example --multi_group \
   --raft_id=nodeB --address=localhost:50052 \
   --raft_data_dir=/tmp/my-raft-cluster \
-  --group_ids=group1,group2 \
-  --admin_port_base=60051 --node_index=1 &
+  --group_ids=group1,group2 &
 NODEB_PID=$!
 
 # Start nodeC
@@ -41,8 +39,7 @@ echo "Starting nodeC..."
 ./raft-grpc-example --multi_group \
   --raft_id=nodeC --address=localhost:50053 \
   --raft_data_dir=/tmp/my-raft-cluster \
-  --group_ids=group1,group2 \
-  --admin_port_base=60051 --node_index=2 &
+  --group_ids=group1,group2 &
 NODEC_PID=$!
 
 # Function to cleanup on exit
@@ -65,15 +62,15 @@ fi
 
 echo "Configuring Raft clusters..."
 
-# Configure group1 cluster
+# Configure group1 cluster (admin on group servers)
 echo "Configuring group1..."
-raftadmin localhost:60051 add_voter nodeB localhost:50052 0
-raftadmin --leader multi:///localhost:60051,localhost:60053,localhost:60055 add_voter nodeC localhost:50053 0
+raftadmin localhost:50051 add_voter nodeB localhost:50052 0
+raftadmin --leader multi:///localhost:50051,localhost:50052,localhost:50053 add_voter nodeC localhost:50053 0
 
-# Configure group2 cluster
+# Configure group2 cluster (admin on group servers)
 echo "Configuring group2..."
-raftadmin localhost:60052 add_voter nodeB localhost:51052 0
-raftadmin --leader multi:///localhost:60052,localhost:60054,localhost:60056 add_voter nodeC localhost:51053 0
+raftadmin localhost:51051 add_voter nodeB localhost:51052 0
+raftadmin --leader multi:///localhost:51051,localhost:51052,localhost:51053 add_voter nodeC localhost:51053 0
 
 echo "Waiting for cluster formation..."
 sleep 3
@@ -112,10 +109,10 @@ timeout 30 go run cmd/hammer/hammer.go --servers=localhost:51051,localhost:51052
 
 echo "Testing leadership transfer..."
 echo "Transferring leadership for group1..."
-raftadmin --leader multi:///localhost:60051,localhost:60053,localhost:60055 leadership_transfer || true
+raftadmin --leader multi:///localhost:50051,localhost:50052,localhost:50053 leadership_transfer || true
 
 echo "Transferring leadership for group2..."
-raftadmin --leader multi:///localhost:60052,localhost:60054,localhost:60056 leadership_transfer || true
+raftadmin --leader multi:///localhost:51051,localhost:51052,localhost:51053 leadership_transfer || true
 
 echo "=== Test completed successfully! ==="
 echo "Check the logs above for any errors."

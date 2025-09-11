@@ -76,16 +76,8 @@ func main() {
 		groupManager.RegisterWithGRPC(s)
 		groupManager.StartGroupServers()
 
-		// Start separate admin servers for each group if admin_port_base is specified
-		if *adminPortBase > 0 {
-			startAdminServers(groups, *nodeIndex, groupManager)
-		} else {
-			// Fallback: register all groups on main server (original behavior)
-			for _, groupID := range groups {
-				group, _ := groupManager.GetGroup(groupID)
-				raftadmin.Register(s, group.Raft)
-			}
-		}
+		// Admin services are now integrated into group servers
+		// No need for separate admin servers
 	} else {
 		wt := &wordTracker{}
 		r, tm, err := NewRaft(ctx, *raftId, *myAddr, wt)
@@ -109,40 +101,8 @@ func main() {
 	}
 }
 
-// startAdminServers starts separate admin servers for each group
-func startAdminServers(groups []string, nodeIndex int, gm *GroupManager) {
-	groupCount := len(groups)
-	for groupIndex, groupID := range groups {
-		adminPort := *adminPortBase + (nodeIndex * groupCount) + groupIndex
-		go startAdminServer(groupID, adminPort, gm)
-	}
-}
-
-// startAdminServer starts a raftadmin server for a specific group
-func startAdminServer(groupID string, port int, gm *GroupManager) {
-	adminSock, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		log.Fatalf("failed to listen on admin port %d for group %s: %v", port, groupID, err)
-	}
-
-	adminServer := grpc.NewServer()
-	group, err := gm.GetGroup(groupID)
-	if err != nil {
-		log.Fatalf("failed to get group %s: %v", groupID, err)
-	}
-
-	raftadmin.Register(adminServer, group.Raft)
-	reflection.Register(adminServer)
-
-	// Register health check for this specific group on its admin server
-	serviceName := fmt.Sprintf("Example-%s", groupID)
-	leaderhealth.Setup(group.Raft, adminServer, []string{serviceName})
-
-	log.Printf("Starting admin server for group %s on port %d", groupID, port)
-	if err := adminServer.Serve(adminSock); err != nil {
-		log.Fatalf("failed to serve admin for group %s: %v", groupID, err)
-	}
-}
+// Admin servers are now integrated into group servers
+// No separate admin server functions needed
 
 func NewRaft(ctx context.Context, myID, myAddress string, fsm raft.FSM) (*raft.Raft, *transport.Manager, error) {
 	c := raft.DefaultConfig()

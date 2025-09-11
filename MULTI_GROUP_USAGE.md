@@ -22,23 +22,11 @@ Each group has its own complete service on dedicated ports:
 Each group server includes:
 - Example gRPC service (business logic)
 - RaftTransport service (Raft communication)
+- RaftAdmin service (cluster management)
 - Health check service (leader detection)
 - Reflection service (for grpcurl)
 
-### Admin Ports (RaftAdmin Management)
-For 2 groups (group1, group2) and 3 nodes:
-
-**nodeA (node_index=0):**
-- group1 admin: `60051` (60051 + 0*2 + 0)
-- group2 admin: `60052` (60051 + 0*2 + 1)
-
-**nodeB (node_index=1):**
-- group1 admin: `60053` (60051 + 1*2 + 0)
-- group2 admin: `60054` (60051 + 1*2 + 1)
-
-**nodeC (node_index=2):**
-- group1 admin: `60055` (60051 + 2*2 + 0)
-- group2 admin: `60056` (60051 + 2*2 + 1)
+**Note**: Admin services are integrated into group servers - no separate admin ports needed!
 
 ## Usage Examples
 
@@ -74,15 +62,15 @@ $ ./raft-grpc-example --multi_group \
 # Terminal 4 - Install raftadmin if not already installed
 $ go install github.com/Jille/raftadmin/cmd/raftadmin@latest
 
-# Configure group1 cluster (admin ports: 60051, 60053, 60055)
+# Configure group1 cluster (admin on group servers)
 # Note: Use the transport addresses for Raft communication
-$ raftadmin localhost:60051 add_voter nodeB localhost:50052 0
-$ raftadmin --leader multi:///localhost:60051,localhost:60053,localhost:60055 add_voter nodeC localhost:50053 0
+$ raftadmin localhost:50051 add_voter nodeB localhost:50052 0
+$ raftadmin --leader multi:///localhost:50051,localhost:50052,localhost:50053 add_voter nodeC localhost:50053 0
 
-# Configure group2 cluster (admin ports: 60052, 60054, 60056)
+# Configure group2 cluster (admin on group servers)
 # Note: Use the transport addresses for Raft communication (group2 uses ports 51051-51053)
-$ raftadmin localhost:60052 add_voter nodeB localhost:51052 0
-$ raftadmin --leader multi:///localhost:60052,localhost:60054,localhost:60056 add_voter nodeC localhost:51053 0
+$ raftadmin localhost:51051 add_voter nodeB localhost:51052 0
+$ raftadmin --leader multi:///localhost:51051,localhost:51052,localhost:51053 add_voter nodeC localhost:51053 0
 ```
 
 ### 3. Test Multi-Group Functionality
@@ -105,8 +93,8 @@ $ grpcurl -plaintext -d '{"service":"Example-group1"}' localhost:50051 grpc.heal
 $ grpcurl -plaintext -d '{"service":"Example-group2"}' localhost:51051 grpc.health.v1.Health/Check
 
 # Test admin functionality
-$ raftadmin localhost:60051 get_configuration  # group1 configuration
-$ raftadmin localhost:60052 get_configuration  # group2 configuration
+$ raftadmin localhost:50051 get_configuration  # group1 configuration
+$ raftadmin localhost:51051 get_configuration  # group2 configuration
 ```
 
 ### 4. Load Testing with Enhanced Hammer Tool
@@ -133,10 +121,10 @@ $ go run cmd/hammer/hammer.go --servers=localhost:50051,localhost:50052,localhos
 
 ```bash
 # Transfer leadership for group1
-$ raftadmin --leader multi:///localhost:60051,localhost:60053,localhost:60055 leadership_transfer
+$ raftadmin --leader multi:///localhost:50051,localhost:50052,localhost:50053 leadership_transfer
 
 # Transfer leadership for group2
-$ raftadmin --leader multi:///localhost:60052,localhost:60054,localhost:60056 leadership_transfer
+$ raftadmin --leader multi:///localhost:51051,localhost:51052,localhost:51053 leadership_transfer
 ```
 
 ## Backward Compatibility
@@ -176,10 +164,9 @@ Ensure all nodes in the cluster use the same `--group_ids` parameter:
 ```
 
 ### Admin Connection Issues
-Verify the correct admin port calculation:
-```
-admin_port = admin_port_base + (node_index * group_count) + group_index
-```
+Admin services are now integrated into group servers. Connect directly to group server ports:
+- group1 admin: use group1 server ports (50051, 50052, 50053)
+- group2 admin: use group2 server ports (51051, 51052, 51053)
 
 ### Health Check Failures with Hammer Tool
 If you see `status=NOT_SERVING` errors or hammer tool hangs, check these issues:

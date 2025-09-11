@@ -12,6 +12,7 @@ import (
 
 	"github.com/Jille/raft-grpc-leader-rpc/leaderhealth"
 	transport "github.com/Jille/raft-grpc-transport"
+	"github.com/Jille/raftadmin"
 	"github.com/hashicorp/raft"
 	boltdb "github.com/hashicorp/raft-boltdb"
 	"google.golang.org/grpc"
@@ -124,6 +125,9 @@ func (gm *GroupManager) startGroupServer(group *GroupInstance) {
 
 	// Register transport
 	group.Transport.Register(groupServer)
+
+	// Register admin service for this specific group
+	raftadmin.Register(groupServer, group.Raft)
 
 	// Register health check for this specific group
 	serviceName := fmt.Sprintf("Example-%s", group.GroupID)
