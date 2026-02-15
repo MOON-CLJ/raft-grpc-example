@@ -8,8 +8,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
-	pb "github.com/Jille/raft-grpc-example/proto"
 	"github.com/Jille/raft-grpc-leader-rpc/leaderhealth"
 	transport "github.com/Jille/raft-grpc-transport"
 	"github.com/Jille/raftadmin"
@@ -17,6 +17,8 @@ import (
 	boltdb "github.com/hashicorp/raft-boltdb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
+
+	pb "github.com/Jille/raft-grpc-example/proto"
 )
 
 var (
@@ -25,6 +27,11 @@ var (
 
 	raftDir       = flag.String("raft_data_dir", "data/", "Raft data dir")
 	raftBootstrap = flag.Bool("raft_bootstrap", false, "Whether to bootstrap the Raft cluster")
+
+	enableMultiGroup = flag.Bool("multi_group", false, "Enable multi-group Raft support")
+	groupIds         = flag.String("group_ids", "", "Comma-separated list of group IDs to create")
+	adminPortBase    = flag.Int("admin_port_base", 0, "Base port for raftadmin (0 to disable separate admin ports)")
+	nodeIndex        = flag.Int("node_index", 0, "Node index for admin port calculation")
 )
 
 func main() {
@@ -44,25 +51,58 @@ func main() {
 		log.Fatalf("failed to listen: %v", err)
 	}
 
-	wt := &wordTracker{}
-
-	r, tm, err := NewRaft(ctx, *raftId, *myAddr, wt)
-	if err != nil {
-		log.Fatalf("failed to start raft: %v", err)
-	}
 	s := grpc.NewServer()
-	pb.RegisterExampleServer(s, &rpcInterface{
-		wordTracker: wt,
-		raft:        r,
-	})
-	tm.Register(s)
-	leaderhealth.Setup(r, s, []string{"Example"})
-	raftadmin.Register(s, r)
+
+	if *enableMultiGroup {
+		groupManager := NewGroupManager()
+
+		var groups []string
+		if *groupIds != "" {
+			groups = strings.Split(*groupIds, ",")
+		} else {
+			groups = []string{"default"}
+		}
+
+		for groupIndex, groupID := range groups {
+			_, err := groupManager.CreateGroup(ctx, groupID, *raftId, *myAddr, *raftBootstrap, groupIndex)
+			if err != nil {
+				log.Fatalf("failed to create Raft group %s: %v", groupID, err)
+			}
+		}
+
+		// Don't register business service on main server in new architecture
+		// Each group will have its own business+transport server
+
+		groupManager.RegisterWithGRPC(s)
+		groupManager.StartGroupServers()
+
+		// Admin services are now integrated into group servers
+		// No need for separate admin servers
+	} else {
+		wt := &wordTracker{}
+		r, tm, err := NewRaft(ctx, *raftId, *myAddr, wt)
+		if err != nil {
+			log.Fatalf("failed to start raft: %v", err)
+		}
+
+		pb.RegisterExampleServer(s, &rpcInterface{
+			wordTracker: wt,
+			raft:        r,
+		})
+
+		tm.Register(s)
+		leaderhealth.Setup(r, s, []string{"Example"})
+		raftadmin.Register(s, r)
+	}
+
 	reflection.Register(s)
 	if err := s.Serve(sock); err != nil {
 		log.Fatalf("failed to serve: %v", err)
 	}
 }
+
+// Admin servers are now integrated into group servers
+// No separate admin server functions needed
 
 func NewRaft(ctx context.Context, myID, myAddress string, fsm raft.FSM) (*raft.Raft, *transport.Manager, error) {
 	c := raft.DefaultConfig()
